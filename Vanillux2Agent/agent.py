@@ -93,6 +93,7 @@ class Vanillux2Agent(BaseAgent):
         api_base: str | None = None,
         command_timeout: int = 120,
         persistent_bash: bool = True,
+        gateway_affinity: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(logs_dir=logs_dir, model_name=model_name, **kwargs)
@@ -103,6 +104,7 @@ class Vanillux2Agent(BaseAgent):
         self.max_tokens = max_tokens
         self.cost_limit = cost_limit
         self.api_base = api_base
+        self.chat_session_id = f"tblite-{uuid.uuid4().hex}" if gateway_affinity else None
         self.command_timeout = command_timeout
         self.persistent_bash = persistent_bash
         self.cost: float = 0.0
@@ -170,6 +172,14 @@ class Vanillux2Agent(BaseAgent):
                 messages.append(msg)
                 command = action.get("command") or ""
                 tool_call_id = action.get("tool_call_id") or ""
+                if not command:
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": _format_error_message("'command' parameter is required."),
+                    })
+                    timing_log.append({"step": step + 1, "llm_s": round(llm_time, 1), "format_error": True})
+                    continue
 
                 t1 = time.monotonic()
                 result = await self._execute_bash(command, environment)
@@ -228,6 +238,8 @@ class Vanillux2Agent(BaseAgent):
                     "request_timeout": llm_timeout,
                     "num_retries": 0,
                 }
+                if self.chat_session_id:
+                    completion_kwargs["extra_headers"] = {"X-Session-ID": self.chat_session_id}
                 if self.temperature is not None:
                     completion_kwargs["temperature"] = self.temperature
                 if self.top_p is not None and not (model.startswith("anthropic/") and self.temperature is not None):
@@ -235,7 +247,7 @@ class Vanillux2Agent(BaseAgent):
                 if self.top_k is not None:
                     completion_kwargs.setdefault("extra_body", {})["top_k"] = self.top_k
                 return await asyncio.wait_for(
-                    asyncio.to_thread(litellm.completion, **completion_kwargs),
+                    litellm.acompletion(**completion_kwargs),
                     timeout=llm_timeout + LLM_OUTER_TIMEOUT_BUFFER_SECONDS,
                 )
             except ABORT_EXCEPTIONS:

@@ -215,3 +215,25 @@ If you use this codebase or models in your research, please cite our paper:
       url={https://arxiv.org/abs/2606.23321}, 
 }
 ```
+
+### TBLite on a LiteRegistry gateway
+
+Run the evaluator on one machine with a gateway that serves an OpenAI-compatible
+model and a shared Podman fleet. The workers need access to the prebuilt images
+listed in [the TBLite task manifest](scripts/tblite/tasks.json).
+
+```bash
+uv run --with literegistry-podman-client python scripts/run_tblite_gateway.py \
+    --gateway "$GATEWAY_URL" --model "$MODEL_ID" --output jobs/tblite-gateway
+```
+
+The launcher starts eight local Harbor processes, each running up to 32 trials.
+Each task belongs to one shard and gets five attempts at temperature zero. Each
+trial opens its own Podman session and sends a stable session ID on async model
+requests for prefix-cache affinity. Use `--shards`, `--per-shard`, and
+`--attempts` to adjust parallelism and sampling. Use `--manifest` for a different
+selection of tasks from the same dataset. The bundled manifest covers 98 tasks.
+
+Trial artifacts stay under the chosen output directory. Each shard retries
+missing verifier results. After all tasks have their requested grades, the
+launcher writes combined pass@1 and pass@5 (with five attempts) to `metrics.json`.
